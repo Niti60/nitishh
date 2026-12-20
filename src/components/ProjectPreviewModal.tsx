@@ -1,8 +1,9 @@
 import { ExternalLink, Lock, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { usePreviewAutoScroll } from "../hooks/usePreviewAutoScroll";
+import { usePreviewAutoScroll, usePreviewScrollCapabilities } from "../hooks/usePreviewAutoScroll";
+import { calculateScrollProgress } from "../lib/scroll-progress";
 
 type ProjectPreviewModalProps = {
   isOpen: boolean;
@@ -13,103 +14,162 @@ type ProjectPreviewModalProps = {
   imageSrc: string;
 };
 
-export function ProjectPreviewModal({
-  isOpen,
+type ProjectPreviewDialogProps = Omit<ProjectPreviewModalProps, "isOpen"> & {
+  isClosing: boolean;
+  canHover: boolean;
+  reducedMotion: boolean;
+};
+
+const CLOSE_TRANSITION_MS = 170;
+
+function ProjectPreviewDialog({
   onClose,
   projectName,
   projectCategory,
   projectUrl,
   imageSrc,
-}: ProjectPreviewModalProps) {
-  const [mounted, setMounted] = useState(false);
+  isClosing,
+  canHover,
+  reducedMotion,
+}: ProjectPreviewDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [isAutoScrolling, setIsAutoScrolling] = useState(false);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const progressTextRef = useRef<HTMLSpanElement | null>(null);
 
-  const reducedMotion =
-    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const isClosingRef = useRef(isClosing);
+  isClosingRef.current = isClosing;
 
   const {
     onPointerEnter,
     onPointerLeave,
     onPointerDown,
-    onTouchMove,
     onWheel,
+    onKeyDown,
     resetPreview,
     stopAutoScroll,
   } = usePreviewAutoScroll(viewportRef, {
-    enabled: !reducedMotion,
+    enabled: !isClosing && canHover && !reducedMotion,
+    active: true,
     hoverDelay: 1000,
-    duration: 12000,
-    resetOnLeave: true,
-    onAutoScrollStart: () => setIsAutoScrolling(true),
-    onAutoScrollStop: () => setIsAutoScrolling(false),
+    speed: 190,
   });
 
-  useEffect(() => {
-    if (!isOpen) return;
+  const syncScrollFeedback = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
 
+    const pct = calculateScrollProgress(
+      viewport.scrollTop,
+      viewport.scrollHeight,
+      viewport.clientHeight,
+    );
+
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = `scaleX(${pct / 100})`;
+    }
+    if (progressTextRef.current) {
+      progressTextRef.current.textContent = `${Math.round(pct)}%`;
+    }
+  }, []);
+
+  // Body scroll lock, Escape handling, initial focus, and Tab focus trapping
+  useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    const handleEscape = (event: KeyboardEvent) => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isClosingRef.current) return;
+
       if (event.key === "Escape") {
-        onClose();
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key === "Tab" && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusable.length === 0) return;
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+
+        if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     };
 
     const focusTimer = window.setTimeout(() => {
       closeButtonRef.current?.focus();
-    }, 40);
+    }, 30);
 
-    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       window.clearTimeout(focusTimer);
-      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
       stopAutoScroll();
-      resetPreview();
     };
-  }, [isOpen, onClose, resetPreview, stopAutoScroll]);
+  }, [stopAutoScroll]);
 
+  // Reset only when switching to a different screenshot source
   useEffect(() => {
-    if (!isOpen) return;
+    resetPreview();
+    syncScrollFeedback();
+  }, [imageSrc, resetPreview, syncScrollFeedback]);
 
-    const query = window.matchMedia("(hover: hover) and (pointer: fine)");
-    if (!query.matches) {
-      resetPreview();
-      stopAutoScroll();
-    }
-  }, [isOpen, resetPreview, stopAutoScroll]);
-
+  // Subtle scroll progress feedback throttled via requestAnimationFrame (zero React re-renders)
   useEffect(() => {
-    if (!isOpen) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
 
-    const mediaQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
-    const onChange = () => {
-      if (!mediaQuery.matches) {
-        resetPreview();
-        stopAutoScroll();
+    let rafId: number | null = null;
+    let isTicking = false;
+
+    const handleUpdate = () => {
+      if (!isTicking) {
+        isTicking = true;
+        rafId = window.requestAnimationFrame(() => {
+          isTicking = false;
+          syncScrollFeedback();
+        });
       }
     };
 
-    mediaQuery.addEventListener("change", onChange);
+    syncScrollFeedback();
+    viewport.addEventListener("scroll", handleUpdate, { passive: true });
+    window.addEventListener("resize", handleUpdate, { passive: true });
 
-    return () => mediaQuery.removeEventListener("change", onChange);
-  }, [isOpen, resetPreview, stopAutoScroll]);
-
-  useEffect(() => {
-    if (isOpen && viewportRef.current) {
-      viewportRef.current.scrollTop = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    const img = viewport.querySelector("img");
+    if (typeof ResizeObserver !== "undefined" && img) {
+      resizeObserver = new ResizeObserver(handleUpdate);
+      resizeObserver.observe(viewport);
+      resizeObserver.observe(img);
     }
-  }, [isOpen, imageSrc]);
 
-  if (!isOpen || !mounted) return null;
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      viewport.removeEventListener("scroll", handleUpdate);
+      window.removeEventListener("resize", handleUpdate);
+      resizeObserver?.disconnect();
+    };
+  }, [syncScrollFeedback]);
 
   const liveHref = projectUrl
     ? projectUrl.startsWith("http")
@@ -117,33 +177,40 @@ export function ProjectPreviewModal({
       : `https://${projectUrl}`
     : "";
 
-  return createPortal(
+  const visibleCategory =
+    projectCategory && projectCategory.trim().toLowerCase() !== "selected" ? projectCategory : null;
+
+  const stateAttr = isClosing ? "closing" : "open";
+
+  return (
     <div
       className="project-modal__backdrop"
+      data-state={stateAttr}
       role="presentation"
-      aria-hidden={!isOpen}
-      onClick={onClose}
+      onClick={() => {
+        if (!isClosingRef.current) onCloseRef.current();
+      }}
     >
       <div
+        ref={dialogRef}
         className="project-modal"
+        data-state={stateAttr}
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-preview-modal-title"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="project-modal__topbar">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id="project-preview-modal-title" className="project-modal__title">
-                {projectName}
-              </h2>
-              {projectCategory ? (
-                <span className="project-modal__category">{projectCategory}</span>
-              ) : null}
-            </div>
+          <div className="project-modal__heading-group">
+            <h2 id="project-preview-modal-title" className="project-modal__title">
+              {projectName}
+            </h2>
+            {visibleCategory ? (
+              <span className="project-modal__category">{visibleCategory}</span>
+            ) : null}
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="project-modal__actions">
             {liveHref ? (
               <a
                 href={liveHref}
@@ -162,7 +229,9 @@ export function ProjectPreviewModal({
               type="button"
               className="project-modal__close"
               aria-label={`Close ${projectName} preview`}
-              onClick={onClose}
+              onClick={() => {
+                if (!isClosingRef.current) onCloseRef.current();
+              }}
             >
               <X className="size-5" aria-hidden="true" />
             </button>
@@ -170,16 +239,20 @@ export function ProjectPreviewModal({
         </div>
 
         <div className="project-modal__browser">
-          <div className="project-preview__header project-modal__browser-header" aria-hidden="true">
-            <div className="project-preview__dots">
+          <div className="project-preview__header project-modal__browser-header">
+            <div className="project-preview__dots" aria-hidden="true">
               <span />
               <span />
               <span />
             </div>
             <div className="project-modal__address-wrap">
-              <Lock className="size-3 text-muted-foreground opacity-80" aria-hidden="true" />
+              <Lock className="size-3 shrink-0 opacity-70" aria-hidden="true" />
               <span className="project-preview__url project-modal__url">{projectUrl}</span>
             </div>
+            <span ref={progressTextRef} className="project-modal__scroll-pct" aria-hidden="true">
+              0%
+            </span>
+            <div ref={progressBarRef} className="project-modal__progress-bar" aria-hidden="true" />
           </div>
 
           <div
@@ -190,24 +263,79 @@ export function ProjectPreviewModal({
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}
             onPointerDown={onPointerDown}
-            onTouchMove={onTouchMove}
             onWheel={onWheel}
+            onKeyDown={onKeyDown}
           >
             <img
               src={imageSrc}
               alt={`${projectName} application workflow and interface screenshot`}
-              width={1280}
-              height={800}
-              className="project-preview__image"
+              className="project-modal__image"
+              decoding="async"
               draggable={false}
               onDragStart={(e) => e.preventDefault()}
+              onLoad={syncScrollFeedback}
             />
           </div>
         </div>
-
-        {!isAutoScrolling ? <div className="sr-only">Scroll to explore</div> : null}
       </div>
-    </div>,
+    </div>
+  );
+}
+
+export function ProjectPreviewModal({
+  isOpen,
+  onClose,
+  projectName,
+  projectCategory,
+  projectUrl,
+  imageSrc,
+}: ProjectPreviewModalProps) {
+  const [mounted, setMounted] = useState(false);
+  const [shouldRender, setShouldRender] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+  const { canHover, reducedMotion } = usePreviewScrollCapabilities();
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      setShouldRender(true);
+      setIsClosing(false);
+      return;
+    }
+
+    if (!shouldRender) return;
+
+    if (reducedMotion) {
+      setShouldRender(false);
+      setIsClosing(false);
+      return;
+    }
+
+    setIsClosing(true);
+    const timer = window.setTimeout(() => {
+      setShouldRender(false);
+      setIsClosing(false);
+    }, CLOSE_TRANSITION_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [isOpen, reducedMotion, shouldRender]);
+
+  if (!shouldRender || !mounted) return null;
+
+  return createPortal(
+    <ProjectPreviewDialog
+      onClose={onClose}
+      projectName={projectName}
+      projectCategory={projectCategory}
+      projectUrl={projectUrl}
+      imageSrc={imageSrc}
+      isClosing={isClosing}
+      canHover={canHover}
+      reducedMotion={reducedMotion}
+    />,
     document.body,
   );
 }

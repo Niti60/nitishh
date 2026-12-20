@@ -42,9 +42,7 @@ export function ContactSection({ standalone = false }: { standalone?: boolean } 
     try {
       await submitContact(values);
       setSubmitState("success");
-      setSubmitMessage(
-        "Thanks for reaching out — your message has been sent. I'll get back to you within 24–48 hours.",
-      );
+      setSubmitMessage("Thanks — your message has been sent. I'll get back to you soon.");
       reset(defaultValues);
     } catch (error) {
       setSubmitState("error");
@@ -65,11 +63,11 @@ export function ContactSection({ standalone = false }: { standalone?: boolean } 
               Get in touch
             </p>
             <h2 className="mt-4 font-serif text-[clamp(2.4rem,5vw,4.2rem)] leading-[0.98] tracking-[-0.03em]">
-              Let&apos;s build together.
+              Have something in mind?
             </h2>
             <p className="mt-5 text-lg leading-relaxed text-muted-foreground">
-              Whether you have an engineering role, a software project to build, or want to discuss
-              full-stack architecture and AI integrations, send me a message below.
+              Have a project, an opportunity, or just want to connect? I&apos;d love to hear from
+              you.
             </p>
           </div>
 

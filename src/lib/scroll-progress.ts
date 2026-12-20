@@ -18,4 +18,3 @@ export function calculateScrollProgress(
   const progress = (scrollTop / scrollable) * 100;
   return Math.min(100, Math.max(0, progress));
 }
-

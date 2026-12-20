@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { usePreviewAutoScroll } from "../hooks/usePreviewAutoScroll";
+import { usePreviewAutoScroll, usePreviewScrollCapabilities } from "../hooks/usePreviewAutoScroll";
 import type { Project } from "../lib/projects";
 
 type ProjectBrowserPreviewProps = {
@@ -11,22 +12,6 @@ type ProjectBrowserPreviewProps = {
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 };
 
-function useHoverEnabled() {
-  const [canHover, setCanHover] = useState(false);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
-    const update = () => setCanHover(mediaQuery.matches);
-
-    update();
-    mediaQuery.addEventListener("change", update);
-
-    return () => mediaQuery.removeEventListener("change", update);
-  }, []);
-
-  return canHover;
-}
-
 export function ProjectBrowserPreview({
   project,
   onOpen,
@@ -36,10 +21,16 @@ export function ProjectBrowserPreview({
 }: ProjectBrowserPreviewProps) {
   const [error, setError] = useState(false);
   const [isAutoScrolling, setIsAutoScrolling] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const reducedMotion =
-    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const hasHover = useHoverEnabled();
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    scrollTop: number;
+    isScrollbar: boolean;
+  } | null>(null);
+
+  const { canHover, reducedMotion } = usePreviewScrollCapabilities();
   const hasImage = Boolean(project.cover) && !error;
 
   const viewportClassName = isModal ? "project-modal__viewport" : "project-preview__viewport";
@@ -54,68 +45,128 @@ export function ProjectBrowserPreview({
   const {
     onPointerEnter,
     onPointerLeave,
-    onPointerDown,
-    onTouchMove,
-    onWheel,
+    onPointerDown: onAutoScrollPointerDown,
+    onWheel: onAutoScrollWheel,
+    onKeyDown,
     resetPreview,
     stopAutoScroll,
   } = usePreviewAutoScroll(viewportRef, {
-    enabled: hasHover && !reducedMotion,
-    hoverDelay: 1000,
-    duration: 12000,
-    resetOnLeave: true,
+    enabled: hasImage && canHover && !reducedMotion,
+    hoverDelay: 950,
+    speed: 175,
     onAutoScrollStart: () => setIsAutoScrolling(true),
     onAutoScrollStop: () => setIsAutoScrolling(false),
   });
 
   useEffect(() => {
+    setError(false);
+    setHasInteracted(false);
     resetPreview();
   }, [project.cover, resetPreview]);
 
-  const handleOpen = () => {
+  const handleOpen = useCallback(() => {
     stopAutoScroll();
-    resetPreview();
     onOpen?.();
-  };
+  }, [onOpen, stopAutoScroll]);
+
+  const handleViewportPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      onAutoScrollPointerDown?.(event);
+
+      const viewport = viewportRef.current;
+      if (viewport) {
+        const rect = viewport.getBoundingClientRect();
+        const scrollbarWidth = viewport.offsetWidth - viewport.clientWidth;
+        const isScrollbar = scrollbarWidth > 0 && event.clientX >= rect.left + viewport.clientWidth;
+
+        pointerDownRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+          scrollTop: viewport.scrollTop,
+          isScrollbar,
+        };
+      }
+    },
+    [onAutoScrollPointerDown],
+  );
+
+  const handleViewportClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (isModal || !hasImage || !onOpen) return;
+
+      const down = pointerDownRef.current;
+      pointerDownRef.current = null;
+      const viewport = viewportRef.current;
+
+      if (down && viewport) {
+        if (down.isScrollbar) return;
+        const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+        const scrolled = Math.abs(viewport.scrollTop - down.scrollTop);
+        if (moved > 6 || scrolled > 3) {
+          setHasInteracted(true);
+          return;
+        }
+      }
+
+      handleOpen();
+    },
+    [handleOpen, hasImage, isModal, onOpen],
+  );
+
+  const handleWheel = useCallback(() => {
+    onAutoScrollWheel?.();
+    setHasInteracted((prev) => (prev ? prev : true));
+  }, [onAutoScrollWheel]);
 
   const preview = (
     <>
-      <span className={headerClassName} aria-hidden="true">
-        <span className="project-preview__dots">
+      <div className={headerClassName}>
+        <div className="project-preview__dots" aria-hidden="true">
           <span />
           <span />
           <span />
-        </span>
+        </div>
         {isModal ? (
-          <span className="project-modal__address-wrap">
-            <span className="project-modal__lock" aria-hidden="true">
-              🔒
-            </span>
+          <div className="project-modal__address-wrap">
             <span className={urlClassName}>{project.browserDomain}</span>
-          </span>
+          </div>
         ) : (
           <span className={urlClassName}>{project.browserDomain}</span>
         )}
-      </span>
+        {!isModal && hasImage && onOpen ? (
+          <button
+            ref={triggerRef}
+            type="button"
+            className="project-preview__expand"
+            aria-label={`Expand ${project.name} preview`}
+            title={`Expand ${project.name} preview`}
+            onClick={handleOpen}
+          >
+            <Maximize2 className="size-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
 
       <div
         ref={viewportRef}
-        className={viewportClassName}
+        className={`${viewportClassName}${!isModal && hasImage ? " project-preview__viewport--interactive" : ""}`}
+        aria-label={hasImage ? `${project.name} scrollable preview` : undefined}
         aria-hidden={!hasImage}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
-        onPointerDown={onPointerDown}
-        onTouchMove={onTouchMove}
-        onWheel={onWheel}
+        onPointerDown={!isModal && hasImage ? handleViewportPointerDown : onAutoScrollPointerDown}
+        onWheel={onAutoScrollWheel ? handleWheel : undefined}
+        onKeyDown={onKeyDown}
+        onClick={!isModal && hasImage ? handleViewportClick : undefined}
       >
         {hasImage ? (
           <img
             src={project.cover}
-            alt={`${project.name} full-stack web application interface screenshot`}
-            width={1280}
-            height={800}
+            alt={`${project.name} long-form project screenshot`}
             className="project-preview__image"
             loading="lazy"
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
             onError={() => setError(true)}
           />
         ) : (
@@ -129,8 +180,10 @@ export function ProjectBrowserPreview({
         )}
       </div>
 
-      {!isModal && !isAutoScrolling ? (
-        <span className="project-preview__hint">Scroll to explore</span>
+      {!isModal && hasImage && !isAutoScrolling && !hasInteracted ? (
+        <span className="project-preview__hint" aria-hidden="true">
+          Scroll to explore
+        </span>
       ) : null}
     </>
   );
@@ -140,14 +193,8 @@ export function ProjectBrowserPreview({
   }
 
   return (
-    <button
-      ref={triggerRef}
-      type="button"
-      className={`project-preview project-preview--trigger ${className}`.trim()}
-      aria-label={`Open ${project.name} project preview`}
-      onClick={handleOpen}
-    >
-      <span className={browserClassName}>{preview}</span>
-    </button>
+    <div className={`project-preview ${className}`.trim()}>
+      <div className={browserClassName}>{preview}</div>
+    </div>
   );
 }

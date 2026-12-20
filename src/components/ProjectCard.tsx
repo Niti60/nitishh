@@ -75,7 +75,7 @@ export function ProjectCard({ project, index, enhance = true }: ProjectCardProps
       </div>
       <div className="lg:col-span-5">
         <p className="font-mono text-xs text-muted-foreground">
-          {n} · selected
+          {n}
           {project.status ? (
             <span className="ml-2 rounded-full border px-2 py-0.5 text-accent-strong">
               {project.status}

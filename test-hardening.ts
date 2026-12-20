@@ -8,6 +8,10 @@ import {
 } from "./src/lib/contact-service.ts";
 import { resetMemoryRateLimiter } from "./src/lib/rate-limiter.ts";
 import { calculateScrollProgress } from "./src/lib/scroll-progress.ts";
+import {
+  computeAdaptiveScrollDuration,
+  transitionScrollState,
+} from "./src/hooks/usePreviewAutoScroll.ts";
 
 async function runTests() {
   console.log("=== STARTING SECURITY & VALIDATION TEST SUITE ===\n");
@@ -549,20 +553,11 @@ async function runTests() {
         "Scroll progress at top (scrollTop=0) is exactly 0%",
       );
       const p25 = calculateScrollProgress(250, 2000, 1000);
-      assert(
-        Math.abs(p25 - 25) < 0.01,
-        `Scroll progress at ~25% scroll is 25% (got ${p25}%)`,
-      );
+      assert(Math.abs(p25 - 25) < 0.01, `Scroll progress at ~25% scroll is 25% (got ${p25}%)`);
       const p50 = calculateScrollProgress(500, 2000, 1000);
-      assert(
-        Math.abs(p50 - 50) < 0.01,
-        `Scroll progress at ~50% scroll is 50% (got ${p50}%)`,
-      );
+      assert(Math.abs(p50 - 50) < 0.01, `Scroll progress at ~50% scroll is 50% (got ${p50}%)`);
       const p75 = calculateScrollProgress(750, 2000, 1000);
-      assert(
-        Math.abs(p75 - 75) < 0.01,
-        `Scroll progress at ~75% scroll is 75% (got ${p75}%)`,
-      );
+      assert(Math.abs(p75 - 75) < 0.01, `Scroll progress at ~75% scroll is 75% (got ${p75}%)`);
       assert(
         calculateScrollProgress(1000, 2000, 1000) === 100,
         "Scroll progress at absolute bottom (scrollTop=1000) is exactly 100%",
@@ -586,6 +581,73 @@ async function runTests() {
       assert(
         calculateScrollProgress(1200, 2000, 1000) === 100,
         "Scroll progress clamps overscroll to 100%",
+      );
+
+      // --- 9. Preview Scroll State Machine & Adaptive Duration Tests ---
+      console.log("\n--- 9. Preview Scroll State Machine Tests ---");
+      assert(
+        transitionScrollState("IDLE", "POINTER_ENTER") === "HOVER_DELAY",
+        "IDLE -> HOVER_DELAY on POINTER_ENTER",
+      );
+      assert(
+        transitionScrollState("HOVER_DELAY", "POINTER_LEAVE") === "IDLE",
+        "HOVER_DELAY -> IDLE on POINTER_LEAVE",
+      );
+      assert(
+        transitionScrollState("HOVER_DELAY", "HOVER_ELAPSED") === "AUTO_SCROLLING",
+        "HOVER_DELAY -> AUTO_SCROLLING on HOVER_ELAPSED",
+      );
+      assert(
+        transitionScrollState("AUTO_SCROLLING", "POINTER_LEAVE") === "IDLE",
+        "AUTO_SCROLLING -> IDLE on POINTER_LEAVE (pauses without manual lock)",
+      );
+      assert(
+        transitionScrollState("AUTO_SCROLLING", "REACHED_END") === "COMPLETED",
+        "AUTO_SCROLLING -> COMPLETED on REACHED_END",
+      );
+      assert(
+        transitionScrollState("COMPLETED", "POINTER_ENTER") === "COMPLETED",
+        "COMPLETED stays COMPLETED on POINTER_ENTER (does not restart from top)",
+      );
+      assert(
+        transitionScrollState("AUTO_SCROLLING", "MANUAL_INPUT") === "MANUAL_SCROLLING",
+        "AUTO_SCROLLING -> MANUAL_SCROLLING immediately on MANUAL_INPUT",
+      );
+      assert(
+        transitionScrollState("HOVER_DELAY", "MANUAL_INPUT") === "MANUAL_SCROLLING",
+        "HOVER_DELAY -> MANUAL_SCROLLING on MANUAL_INPUT",
+      );
+      assert(
+        transitionScrollState("MANUAL_SCROLLING", "POINTER_ENTER") === "MANUAL_SCROLLING" &&
+          transitionScrollState("MANUAL_SCROLLING", "HOVER_ELAPSED") === "MANUAL_SCROLLING" &&
+          transitionScrollState("MANUAL_SCROLLING", "POINTER_LEAVE") === "MANUAL_SCROLLING",
+        "MANUAL_SCROLLING retains ownership across hover enter/leave cycles",
+      );
+      assert(
+        transitionScrollState("MANUAL_SCROLLING", "RESET") === "IDLE" &&
+          transitionScrollState("COMPLETED", "RESET") === "IDLE",
+        "RESET cleanly returns MANUAL_SCROLLING/COMPLETED to IDLE",
+      );
+      assert(
+        transitionScrollState("AUTO_SCROLLING", "DISABLE") === "IDLE" &&
+          transitionScrollState("MANUAL_SCROLLING", "DISABLE") === "MANUAL_SCROLLING",
+        "DISABLE pauses active auto-scroll while preserving MANUAL_SCROLLING",
+      );
+
+      const shortDur = computeAdaptiveScrollDuration(1200, 1200, 175);
+      const tallDur = computeAdaptiveScrollDuration(6000, 6000, 175);
+      const resumeDur = computeAdaptiveScrollDuration(6000, 3000, 175);
+      assert(
+        shortDur < tallDur,
+        `Adaptive scroll scales with height (short=${Math.round(shortDur)}ms < tall=${Math.round(tallDur)}ms)`,
+      );
+      assert(
+        Math.abs(resumeDur - tallDur / 2) < 50,
+        `Adaptive scroll scales proportionally from current scroll position (resume=${Math.round(resumeDur)}ms)`,
+      );
+      assert(
+        computeAdaptiveScrollDuration(0, 0, 175) === 0,
+        "Zero scrollable height yields 0ms duration",
       );
 
       console.log("\n==========================================");

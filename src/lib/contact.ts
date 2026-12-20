@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { buildApiUrl } from "./api-config";
 
 export const contactSchema = z.object({
   name: z
@@ -36,8 +35,7 @@ export type ContactApiError = {
 };
 
 export async function submitContact(data: ContactFormData): Promise<{ message: string }> {
-  const endpoint = buildApiUrl("/api/contact");
-  const response = await fetch(endpoint, {
+  const response = await fetch("/api/contact", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
