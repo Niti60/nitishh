@@ -16,6 +16,9 @@ dist-ssr
 .nitro
 *.local
 
+# Vercel generated deployment artifacts
+.vercel/
+
 .env
 .env.*
 !.env.example

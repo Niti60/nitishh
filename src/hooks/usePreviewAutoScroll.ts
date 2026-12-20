@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type AutoScrollState =
-  | "IDLE"
-  | "HOVER_DELAY"
-  | "AUTO_SCROLLING"
-  | "MANUAL_SCROLLING"
-  | "COMPLETED";
+  "IDLE" | "HOVER_DELAY" | "AUTO_SCROLLING" | "MANUAL_SCROLLING" | "COMPLETED";
 
 export type UsePreviewAutoScrollOptions = {
   enabled: boolean;
